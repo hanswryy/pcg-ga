@@ -414,7 +414,7 @@ function _runSeedWithGrid(AlgoClass, seed) {
 // =============================================================================
 // TOP-LEVEL RUNNER  —  warm-up + 5 measured seeds, back-to-back, one tab
 // =============================================================================
-const LEVEL_COUNT  = 1;
+const LEVEL_COUNT  = 30;
 const WARMUP_SEEDS = 1;   // discarded — lets JIT and inline-caches stabilise
 
 let _running = false;   // prevent concurrent button presses
