@@ -9,10 +9,13 @@
   </head>
   <body>
     <div id="info">
-        <input type="number" id="seed-input" placeholder="Enter seed" value="0">
-        <button id="start-sga">Start Standard GA</button>
-        <button id="start-mga">Start Memory-Aware GA</button>
-      <button id="start-mga-no-shrink">Start MGA (No Shrink)</button>
+        <label for="seed-input">Starting seed:</label>
+        <input type="number" id="seed-input" placeholder="Starting seed" value="0">
+        <label for="level-count-input">How many levels do you want to generate:</label>
+        <input type="number" id="level-count-input" placeholder="Number of levels" min="1">
+        <button id="start-sga" disabled>Start Standard GA</button>
+        <button id="start-mga" disabled>Start Memory-Aware GA</button>
+        <button id="start-mga-no-shrink" disabled>Start MGA (No Shrink)</button>
     </div>
     <div id="fitness-display"></div>
     <script type="module" src="/main.js"></script>

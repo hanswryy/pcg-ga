@@ -49,6 +49,8 @@ camera.position.z = 50;
 const startSgaButton = document.getElementById('start-sga');
 const startMgaButton = document.getElementById('start-mga');
 const startMgaNoShrinkButton = document.getElementById('start-mga-no-shrink');
+const seedInput = document.getElementById('seed-input');
+const levelCountInput = document.getElementById('level-count-input');
 const fitnessDisplay = document.getElementById('fitness-display');
 
 let gridGroup = new THREE.Group();
@@ -532,9 +534,7 @@ async function runSGA(baseSeed) {
         await _runAndRender(SGA, 'SGA', baseSeed);
     } finally {
         _running = false;
-        startSgaButton.disabled = false;
-        startMgaButton.disabled = false;
-        if (startMgaNoShrinkButton) startMgaNoShrinkButton.disabled = false;
+        _refreshButtonState();
     }
 }
 
@@ -548,9 +548,7 @@ async function runMGA(baseSeed) {
         await _runAndRender(MGA, 'MGA', baseSeed);
     } finally {
         _running = false;
-        startSgaButton.disabled = false;
-        startMgaButton.disabled = false;
-        if (startMgaNoShrinkButton) startMgaNoShrinkButton.disabled = false;
+        _refreshButtonState();
     }
 }
 
@@ -564,25 +562,50 @@ async function runMGA_NoShrink(baseSeed) {
         await _runAndRender(MGA_NoShrink, 'MGA(no-shrink)', baseSeed);
     } finally {
         _running = false;
-        startSgaButton.disabled = false;
-        startMgaButton.disabled = false;
-        if (startMgaNoShrinkButton) startMgaNoShrinkButton.disabled = false;
+        _refreshButtonState();
     }
 }
 
+// Both fields must be filled (and the level count must be a positive integer)
+// before any GA can be started.
+function _inputsValid() {
+    const seedValid  = seedInput.value.trim() !== '';
+    const levelCount = parseInt(levelCountInput.value, 10);
+    const levelValid = levelCountInput.value.trim() !== '' && Number.isInteger(levelCount) && levelCount >= 1;
+    return seedValid && levelValid;
+}
+
+function _refreshButtonState() {
+    // Never re-enable buttons mid-run.
+    const enabled = !_running && _inputsValid();
+    startSgaButton.disabled = !enabled;
+    startMgaButton.disabled = !enabled;
+    if (startMgaNoShrinkButton) startMgaNoShrinkButton.disabled = !enabled;
+}
+
+seedInput.addEventListener('input', _refreshButtonState);
+levelCountInput.addEventListener('input', _refreshButtonState);
+_refreshButtonState();   // set initial (disabled) state
+
 startSgaButton.addEventListener('click', () => {
-    const seed = parseInt(document.getElementById('seed-input').value) || 0;
+    if (!_inputsValid()) return;
+    LEVEL_COUNT = parseInt(levelCountInput.value, 10);
+    const seed = parseInt(seedInput.value, 10) || 0;
     runSGA(seed);
 });
 
 startMgaButton.addEventListener('click', () => {
-    const seed = parseInt(document.getElementById('seed-input').value) || 0;
+    if (!_inputsValid()) return;
+    LEVEL_COUNT = parseInt(levelCountInput.value, 10);
+    const seed = parseInt(seedInput.value, 10) || 0;
     runMGA(seed);
 });
 
 if (startMgaNoShrinkButton) {
     startMgaNoShrinkButton.addEventListener('click', () => {
-        const seed = parseInt(document.getElementById('seed-input').value) || 0;
+        if (!_inputsValid()) return;
+        LEVEL_COUNT = parseInt(levelCountInput.value, 10);
+        const seed = parseInt(seedInput.value, 10) || 0;
         runMGA_NoShrink(seed);
     });
 }
@@ -602,7 +625,12 @@ function getColorForTile(tileType) {
     }
 }
 
+// Keep the last-rendered grids so we can re-layout on viewport resize.
+let _lastRenderedGrids = [];
+
 function renderMultipleGrids(individuals) {
+    _lastRenderedGrids = individuals;
+
     while (gridGroup.children.length > 0) {
         const obj = gridGroup.children[0];
         obj.geometry.dispose();
@@ -610,32 +638,80 @@ function renderMultipleGrids(individuals) {
         gridGroup.remove(obj);
     }
 
-    const geometry   = new THREE.PlaneGeometry(1, 1);
-    const gap        = 2;
-    const totalWidth = individuals.reduce((sum, ind) => sum + (ind?.width ?? 10), 0)
-                     + gap * (individuals.length - 1);
-    let offsetX = -totalWidth / 2;
+    const valid = individuals.filter(Boolean);
+    if (valid.length === 0) {
+        gridGroup.scale.set(1, 1, 1);
+        gridGroup.position.set(0, 0, 0);
+        return;
+    }
 
-    for (const individual of individuals) {
-        if (!individual) { offsetX += 10 + gap; continue; }
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    const gap      = 2;
+
+    // Cell size for the layout grid = largest level (so varying sizes still align).
+    const cellW = Math.max(...valid.map(ind => ind.width));
+    const cellH = Math.max(...valid.map(ind => ind.height));
+    const stepX = cellW + gap;
+    const stepY = cellH + gap;
+
+    // Choose a column count whose layout aspect ratio roughly matches the screen,
+    // so the levels pack into a balanced block instead of one long row.
+    const aspect = camera.aspect;
+    const n      = valid.length;
+    let cols = Math.round(Math.sqrt((n * aspect * stepY) / stepX));
+    cols     = Math.max(1, Math.min(cols, n));
+    const rows = Math.ceil(n / cols);
+
+    const layoutWidth  = cols * stepX - gap;
+    const layoutHeight = rows * stepY - gap;
+
+    for (let idx = 0; idx < n; idx++) {
+        const individual = valid[idx];
+        const col = idx % cols;
+        const row = Math.floor(idx / cols);
+
+        // Top-left corner of this cell, with the whole block centered on the origin.
+        const cellOriginX = -layoutWidth / 2 + col * stepX;
+        const cellOriginY =  layoutHeight / 2 - row * stepY;
+
         for (let i = 0; i < individual.height; i++) {
             for (let j = 0; j < individual.width; j++) {
                 const color    = getColorForTile(individual.get(j, i));
                 const material = new THREE.MeshBasicMaterial({ color });
                 const plane    = new THREE.Mesh(geometry, material);
-                plane.position.x = offsetX + j + 0.5;
-                plane.position.y = i - individual.height / 2;
+                plane.position.x = cellOriginX + j + 0.5;
+                plane.position.y = cellOriginY - i - 0.5;
                 gridGroup.add(plane);
             }
         }
-        offsetX += individual.width + gap;
     }
+
+    // Scale the whole block so it always fits inside the camera's visible area.
+    const distance      = camera.position.z;                       // grids sit at z = 0
+    const visibleHeight = 2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    const visibleWidth  = visibleHeight * camera.aspect;
+    const margin        = 0.9;                                     // leave a 10% border
+    const scale = Math.min(
+        (visibleWidth  * margin) / layoutWidth,
+        (visibleHeight * margin) / layoutHeight
+    );
+
+    gridGroup.scale.set(scale, scale, 1);
+    gridGroup.position.set(0, 0, 0);
 }
 
 // =============================================================================
 // STARTUP
 // =============================================================================
 attachPauseObservers();   // Channel B — must fire before any GA runs
+
+// Keep the camera/renderer in sync with the viewport, and re-fit the levels.
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    if (_lastRenderedGrids.length > 0) renderMultipleGrids(_lastRenderedGrids);
+});
 
 function animate() {
     requestAnimationFrame(animate);
