@@ -17,7 +17,7 @@ const LAMBDA       = 0.5; // Dissertation Section 2.4, Eq. 2.18:
                            // "λ is defined as 0.5 to have a neutral impact"
 const EPSILON      = 1e-9; // Guard against zero divisors in kia/kib/kic
 
-class MGA {
+class OPGA {
     constructor(populationSize = 50, width = 10, height = 10) {
         this.populationSize = populationSize;
         this.activePopulationSize = populationSize;
@@ -73,7 +73,7 @@ class MGA {
         //  on values generated within a single generation."
         //
         // Unlike SGA which retains full criteriaMatrixHistory to recompute
-        // these each generation, MGA maintains only running scalar extremes —
+        // these each generation, OPGA maintains only running scalar extremes —
         // four min values and four max values — updated in-place each generation.
         // This is the memory-optimised form: O(1) storage instead of O(n*l).
         this.globalCriteriaMin = new Float64Array(NUM_CRITERIA).fill(Infinity);
@@ -165,7 +165,7 @@ class MGA {
         // "The normalisation process is adjusted to utilise the smallest
         //  criterion values across all generations."
         //
-        // MGA optimisation vs SGA: instead of scanning a full criteriaMatrixHistory
+        // OPGA optimisation vs SGA: instead of scanning a full criteriaMatrixHistory
         // array (O(n*l) memory, O(n*l) scan time), we maintain only four running
         // min scalars and four running max scalars updated here in O(n) per generation.
         for (let i = 0; i < this.activePopulationSize; i++) {
@@ -187,7 +187,7 @@ class MGA {
         // Dissertation Eq. 2.20: N(t) = C  (linear conversion, t = rij)
         // Dissertation Eqs. 2.22–2.23: Ri = Σ wj*t,  Pi = Π t^wj
         //
-        // MGA optimisation: N(t,i,f) sets are never stored. Following Petrovas's
+        // OPGA optimisation: N(t,i,f) sets are never stored. Following Petrovas's
         // own final implementation: "research incrementally adds and multiplies
         // them to generate the Ri and Pi values without having to store individual
         // elements for each one." Results written directly into riBuffer/piBuffer.
@@ -217,9 +217,6 @@ class MGA {
             this.riBuffer[i] = Ri;
             this.piBuffer[i] = Pi;
 
-            // Update running global Ri/Pi bounds in-place — Eqs. 2.27–2.30
-            // MGA optimisation: replaces full riPiHistory scan (SGA) with
-            // four running scalars updated per individual.
             if (Ri < this.r1) this.r1 = Ri;
             if (Pi < this.r2) this.r2 = Pi;
             if (Ri > this.p1) this.p1 = Ri;
@@ -232,7 +229,7 @@ class MGA {
 
         // ── STEP 5 ── Constant A and divisor d  (Eqs. 2.24–2.25) ─────────────
         // A = Σ all past ki / nl
-        // MGA optimisation: replaces full fitnessHistory array (SGA) with
+        // OPGA optimisation: replaces full fitnessHistory array (SGA) with
         // two running scalars (fitnessSum, fitnessCount).
         // On generation 0 no past fitness exists, so A defaults to 1.
         const A = this.fitnessCount > 0
@@ -559,4 +556,4 @@ class MGA {
     }
 }
 
-export default MGA;
+export default OPGA;

@@ -5,8 +5,8 @@
 # Reproduksi lengkap seluruh tabel statistik pada BAB V dari tiga berkas log
 # mentah Aplikasi Pendukung Eksperimen (APE):
 #     sga_v1_log.txt        -> SGA (baseline)
-#     mga_v1_log.txt        -> MGA (shrink)
-#     mga_ns_v1_log.txt     -> MGA (no-shrink)
+#     opga_v1_log.txt        -> OPGA (shrink)
+#     opga_ns_v1_log.txt     -> OPGA (no-shrink)
 #
 # Menghasilkan:
 #   - Statistik deskriptif per varian  (Tabel V-2, V-3, V-4)  + CI95 (Tabel V-1)
@@ -81,33 +81,33 @@ def rank_biserial(d):
     return (r_pos - r_neg) / (r_pos + r_neg)
 
 
-def paired_compare(sga, mga):
+def paired_compare(sga, opga):
     """Pipeline lengkap satu metrik (menghasilkan Langkah 1-14 tabel V-5a/6a).
     Gerbang normalitas Shapiro-Wilk memilih paired t-test atau Wilcoxon."""
     sga = np.asarray(sga, float)
-    mga = np.asarray(mga, float)
-    d = sga - mga                              # selisih per-seed (langkah kunci)
+    opga = np.asarray(opga, float)
+    d = sga - opga                              # selisih per-seed (langkah kunci)
     n = d.size
 
     sw_p = stats.shapiro(d).pvalue             # Langkah 5
     normal = sw_p >= 0.05                       # Langkah 6
 
     if normal:                                  # Langkah 7 -> paired t
-        t_stat, p_raw = stats.ttest_rel(sga, mga)   # Langkah 8, 10
+        t_stat, p_raw = stats.ttest_rel(sga, opga)   # Langkah 8, 10
         test, stat, df = "paired t", f"t={t_stat:.2f}", n - 1
         es_name, es = "dz", d.mean() / d.std(ddof=1)  # Cohen's dz (Langkah 13)
     else:                                       # Langkah 7 -> Wilcoxon
-        w_stat, p_raw = stats.wilcoxon(sga, mga)     # Langkah 8, 10
+        w_stat, p_raw = stats.wilcoxon(sga, opga)     # Langkah 8, 10
         test, stat, df = "Wilcoxon", f"W={w_stat:.0f}", None
         es_name, es = "r", rank_biserial(d)          # rank-biserial (Langkah 13)
 
     return dict(
-        mean_sga=sga.mean(), mean_mga=mga.mean(),          # Langkah 1, 2
+        mean_sga=sga.mean(), mean_opga=opga.mean(),          # Langkah 1, 2
         dbar=d.mean(), sd=d.std(ddof=1),                    # Langkah 3, 4
         sw_p=sw_p, normal=normal, test=test,                # Langkah 5, 6, 7
         stat=stat, df=df, p=p_raw,                          # Langkah 8, 9, 10
         es_name=es_name, es=es,                             # Langkah 13
-        pct=(sga.mean() - mga.mean()) / sga.mean() * 100,   # Langkah 14 (%reduksi)
+        pct=(sga.mean() - opga.mean()) / sga.mean() * 100,   # Langkah 14 (%reduksi)
     )
 
 
@@ -169,9 +169,9 @@ def descriptive_table(name, d):
               f"{s['min']:>10.3f}{s['max']:>10.3f}{s['ci95']:>9.3f}")
 
 
-def step_table(title, sga, mga):
+def step_table(title, sga, opga):
     """Cetak 16 langkah (Tabel V-5a / V-6a) untuk 4 metrik inti."""
-    res = {lab: paired_compare(sga[key], mga[key]) for key, lab in CORE}
+    res = {lab: paired_compare(sga[key], opga[key]) for key, lab in CORE}
     labs = [lab for _, lab in CORE]
 
     # Holm di antara 4 metrik inti (Langkah 11-12)
@@ -184,7 +184,7 @@ def step_table(title, sga, mga):
 
     rows = [
         ("1. Rerata SGA",                lambda r: f"{r['mean_sga']:.2f}"),
-        ("2. Rerata MGA",                lambda r: f"{r['mean_mga']:.2f}"),
+        ("2. Rerata OPGA",                lambda r: f"{r['mean_opga']:.2f}"),
         ("3. Selisih rerata (d-bar)",    lambda r: f"{r['dbar']:.2f}"),
         ("4. Simpangan baku selisih",    lambda r: f"{r['sd']:.2f}"),
         ("5. Shapiro-Wilk (p)",          lambda r: f"{r['sw_p']:.3f}"),
@@ -208,11 +208,11 @@ def step_table(title, sga, mga):
         print(f"{label:<30}" + "".join(f"{fn(res[l]):>17}" for l in labs))
 
 
-def summary_table(title, sga, mga):
+def summary_table(title, sga, opga):
     """Tabel ringkas V-5 / V-6."""
     print(f"\n### {title}  [Tabel V-5 / V-6]")
     print(f"{'Metrik':<20}{'Uji':>12}{'Reduksi':>10}{'nilai-p':>12}{'Uk.efek':>12}{'Keputusan':>12}")
-    res = {lab: paired_compare(sga[key], mga[key]) for key, lab in CORE}
+    res = {lab: paired_compare(sga[key], opga[key]) for key, lab in CORE}
     thr, passed = holm_bonferroni([res[l]["p"] for _, l in [(0, l) for l in res]])
     for (key, lab), ok in zip(CORE, passed):
         r = res[lab]
@@ -223,37 +223,37 @@ def summary_table(title, sga, mga):
 
 if __name__ == "__main__":
     SGA = load_log("sga_v1_log.txt")
-    SH  = load_log("mga_v1_log.txt")       # shrink
-    NS  = load_log("mga_ns_v1_log.txt")    # no-shrink
+    SH  = load_log("opga_v1_log.txt")       # shrink
+    NS  = load_log("opga_ns_v1_log.txt")    # no-shrink
 
     print("=" * 88)
     print("STATISTIK DESKRIPTIF")
     print("=" * 88)
     descriptive_table("SGA", SGA)
-    descriptive_table("MGA (shrink)", SH)
-    descriptive_table("MGA (no-shrink)", NS)
+    descriptive_table("OPGA (shrink)", SH)
+    descriptive_table("OPGA (no-shrink)", NS)
 
     print("\n" + "=" * 88)
     print("UJI SIGNIFIKANSI BERPASANGAN")
     print("=" * 88)
-    summary_table("SGA vs MGA (no-shrink)", SGA, NS)
-    summary_table("SGA vs MGA (shrink)",    SGA, SH)
+    summary_table("SGA vs OPGA (no-shrink)", SGA, NS)
+    summary_table("SGA vs OPGA (shrink)",    SGA, SH)
 
     print("\n" + "=" * 88)
     print("PENELUSURAN LANGKAH DEMI LANGKAH")
     print("=" * 88)
-    step_table("SGA vs MGA (no-shrink), n=30", SGA, NS)
-    step_table("SGA vs MGA (shrink), n=30",    SGA, SH)
+    step_table("SGA vs OPGA (no-shrink), n=30", SGA, NS)
+    step_table("SGA vs OPGA (shrink), n=30",    SGA, SH)
 
     print("\n" + "=" * 88)
     print("UJI KESETARAAN FITNESS (TOST)")
     print("=" * 88)
     sesoi = 0.10 * SGA["fitness"].mean()       # SESOI = 10% rerata fitness SGA
-    for name, mga in [("MGA no-shrink", NS), ("MGA shrink", SH)]:
-        diff = np.abs(SGA["fitness"] - mga["fitness"]).max()
+    for name, opga in [("OPGA no-shrink", NS), ("OPGA shrink", SH)]:
+        diff = np.abs(SGA["fitness"] - opga["fitness"]).max()
         if diff < 1e-9:
             print(f"SGA vs {name:<14}: identik pada seluruh seed (|selisih|max={diff:.1e}) -> setara sempurna")
         else:
-            p, m, eps = tost(mga["fitness"], SGA["fitness"], sesoi)
+            p, m, eps = tost(opga["fitness"], SGA["fitness"], sesoi)
             verdict = "SETARA" if p < 0.05 else "TIDAK setara (di luar SESOI)"
             print(f"SGA vs {name:<14}: selisih rerata={m:+.3f}  SESOI=±{eps:.3f}  TOST p={p:.3f} -> {verdict}")

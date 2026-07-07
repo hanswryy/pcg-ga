@@ -164,7 +164,7 @@ class SGA {
             riPiByIndex[i] = { Ri, Pi };
 
             // Update running global Ri/Pi bounds in-place — Eqs. 2.27–2.30
-            // MGA optimisation: replaces full riPiHistory scan (SGA) with
+            // OPGA optimisation: replaces full riPiHistory scan (SGA) with
             // four running scalars updated per individual.
             if (Ri < this.r1) this.r1 = Ri;
             if (Pi < this.r2) this.r2 = Pi;

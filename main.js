@@ -2,7 +2,7 @@
  * main.js — Multi-Channel Memory Telemetry Harness
  *
  * WHAT CHANGED vs. the original:
- *   - SGA / MGA classes and their parameters are UNTOUCHED.
+ *   - SGA / OPGA classes and their parameters are UNTOUCHED.
  *   - Only the orchestration layer (this file) has been redesigned.
  *
  * MEASUREMENT CHANNELS (all new):
@@ -32,8 +32,8 @@
 import * as THREE from 'three';
 import { Matrix }          from './matrix.js';
 import SGA, { TILE_TYPES } from './sga.js';
-import MGA                 from './mga.js';
-import MGA_NoShrink         from './mga_no_ps.js';
+import OPGA                 from './opga.js';
+import OPGA_NoShrink         from './opga_no_ps.js';
 import { setSeed }         from './seeded-random.js';
 
 // =============================================================================
@@ -47,8 +47,8 @@ document.body.appendChild(renderer.domElement);
 camera.position.z = 50;
 
 const startSgaButton = document.getElementById('start-sga');
-const startMgaButton = document.getElementById('start-mga');
-const startMgaNoShrinkButton = document.getElementById('start-mga-no-shrink');
+const startOpgaButton = document.getElementById('start-opga');
+const startOpgaNoShrinkButton = document.getElementById('start-opga-no-shrink');
 const seedInput = document.getElementById('seed-input');
 const levelCountInput = document.getElementById('level-count-input');
 const fitnessDisplay = document.getElementById('fitness-display');
@@ -65,7 +65,7 @@ scene.add(gridGroup);
 // exists in SGA.eClone().
 //
 // WHY THIS IS NOT AN ALGORITHM CHANGE:
-//   It does not alter any computation inside SGA or MGA.
+//   It does not alter any computation inside SGA or OPGA.
 //   It is equivalent to placing a counting sensor on the factory floor —
 //   the factory's output is identical, we only count how many units roll off.
 // =============================================================================
@@ -323,7 +323,7 @@ function aggregateSeedReports(reports) {
 function _runSeedWithGrid(AlgoClass, seed) {
     return new Promise(resolve => {
         setSeed(seed);
-        const algo = new AlgoClass(50);
+        const algo = new AlgoClass(50, 10, 10);   // populationSize, width, height
         algo.initializePopulation();
 
         const GENERATIONS  = 2000;
@@ -416,7 +416,7 @@ function _runSeedWithGrid(AlgoClass, seed) {
 // =============================================================================
 // TOP-LEVEL RUNNER  —  warm-up + 5 measured seeds, back-to-back, one tab
 // =============================================================================
-const LEVEL_COUNT  = 30;
+let LEVEL_COUNT  = 30;
 const WARMUP_SEEDS = 1;   // discarded — lets JIT and inline-caches stabilise
 
 let _running = false;   // prevent concurrent button presses
@@ -528,8 +528,8 @@ async function runSGA(baseSeed) {
     if (_running) return;
     _running = true;
     startSgaButton.disabled = true;
-    startMgaButton.disabled = true;
-    if (startMgaNoShrinkButton) startMgaNoShrinkButton.disabled = true;
+    startOpgaButton.disabled = true;
+    if (startOpgaNoShrinkButton) startOpgaNoShrinkButton.disabled = true;
     try {
         await _runAndRender(SGA, 'SGA', baseSeed);
     } finally {
@@ -538,28 +538,28 @@ async function runSGA(baseSeed) {
     }
 }
 
-async function runMGA(baseSeed) {
+async function runOPGA(baseSeed) {
     if (_running) return;
     _running = true;
     startSgaButton.disabled = true;
-    startMgaButton.disabled = true;
-    if (startMgaNoShrinkButton) startMgaNoShrinkButton.disabled = true;
+    startOpgaButton.disabled = true;
+    if (startOpgaNoShrinkButton) startOpgaNoShrinkButton.disabled = true;
     try {
-        await _runAndRender(MGA, 'MGA', baseSeed);
+        await _runAndRender(OPGA, 'OPGA', baseSeed);
     } finally {
         _running = false;
         _refreshButtonState();
     }
 }
 
-async function runMGA_NoShrink(baseSeed) {
+async function runOPGA_NoShrink(baseSeed) {
     if (_running) return;
     _running = true;
     startSgaButton.disabled = true;
-    startMgaButton.disabled = true;
-    if (startMgaNoShrinkButton) startMgaNoShrinkButton.disabled = true;
+    startOpgaButton.disabled = true;
+    if (startOpgaNoShrinkButton) startOpgaNoShrinkButton.disabled = true;
     try {
-        await _runAndRender(MGA_NoShrink, 'MGA(no-shrink)', baseSeed);
+        await _runAndRender(OPGA_NoShrink, 'OPGA(no-shrink)', baseSeed);
     } finally {
         _running = false;
         _refreshButtonState();
@@ -579,8 +579,8 @@ function _refreshButtonState() {
     // Never re-enable buttons mid-run.
     const enabled = !_running && _inputsValid();
     startSgaButton.disabled = !enabled;
-    startMgaButton.disabled = !enabled;
-    if (startMgaNoShrinkButton) startMgaNoShrinkButton.disabled = !enabled;
+    startOpgaButton.disabled = !enabled;
+    if (startOpgaNoShrinkButton) startOpgaNoShrinkButton.disabled = !enabled;
 }
 
 seedInput.addEventListener('input', _refreshButtonState);
@@ -594,19 +594,19 @@ startSgaButton.addEventListener('click', () => {
     runSGA(seed);
 });
 
-startMgaButton.addEventListener('click', () => {
+startOpgaButton.addEventListener('click', () => {
     if (!_inputsValid()) return;
     LEVEL_COUNT = parseInt(levelCountInput.value, 10);
     const seed = parseInt(seedInput.value, 10) || 0;
-    runMGA(seed);
+    runOPGA(seed);
 });
 
-if (startMgaNoShrinkButton) {
-    startMgaNoShrinkButton.addEventListener('click', () => {
+if (startOpgaNoShrinkButton) {
+    startOpgaNoShrinkButton.addEventListener('click', () => {
         if (!_inputsValid()) return;
         LEVEL_COUNT = parseInt(levelCountInput.value, 10);
         const seed = parseInt(seedInput.value, 10) || 0;
-        runMGA_NoShrink(seed);
+        runOPGA_NoShrink(seed);
     });
 }
 
