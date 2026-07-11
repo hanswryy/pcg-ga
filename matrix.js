@@ -1,7 +1,7 @@
 export class Matrix {
     constructor() {
-        this.width = 10;
-        this.height = 10;
+        this.width = 30;
+        this.height = 30;
         this.grid = [];
         this.init();
     }

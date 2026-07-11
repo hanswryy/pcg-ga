@@ -1,0 +1,16 @@
+  [page] [vite] connecting...
+  [page] [vite] connected.
+  [detect] liveness ping gagal: ping timeout
+[4MB] SGA seed=0 -> crashed
+  == SGA @4MB: survive 0/1 (0.0%), crash 1, stall 0
+  [page] [vite] connecting...
+  [page] [vite] connected.
+  [detect] liveness ping gagal: ping timeout
+[4MB] OPGA_nosh seed=0 -> crashed
+  == OPGA_nosh @4MB: survive 0/1 (0.0%), crash 1, stall 0
+  [page] [vite] connecting...
+  [page] [vite] connected.
+  [detect] liveness ping gagal: ping timeout
+[4MB] OPGA_sh seed=0 -> crashed
+  == OPGA_sh @4MB: survive 0/1 (0.0%), crash 1, stall 0
+Selesai. Lihat crash_results.json & crash_results.csv

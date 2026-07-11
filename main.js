@@ -37,24 +37,50 @@ import OPGA_NoShrink         from './opga_no_ps.js';
 import { setSeed }         from './seeded-random.js';
 
 // =============================================================================
+// CRASH-EXPERIMENT MODE
+// Dipicu dari harness lewat window.__runOneSeed(). Menjalankan SATU seed
+// tanpa warm-up, dengan grid/populasi parametrik, dan memancarkan sinyal
+// __RUN_DONE__ / __LAST_METRICS__ untuk dibaca sweep harness.
+// =============================================================================
+const CRASH_MODE       = true;   // true = eksperimen memory-limited crash
+const CRASH_POP        = 300;    // populationSize untuk stress workload
+const CRASH_W          = 32;     // grid width
+const CRASH_H          = 32;     // grid height
+const CRASH_TIGHTLOOP  = true;   // true = loop ketat (tekanan cepat), false = rAF
+
+// =============================================================================
 // THREE.js scene setup  (unchanged from original)
 // =============================================================================
-const scene    = new THREE.Scene();
-const camera   = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
-const renderer = new THREE.WebGLRenderer();
-renderer.setSize(window.innerWidth, window.innerHeight);
-document.body.appendChild(renderer.domElement);
-camera.position.z = 50;
+// =============================================================================
+// THREE.js scene setup  (dibuat opsional — crash mode tidak butuh rendering)
+// =============================================================================
+let scene = null, camera = null, renderer = null, gridGroup = null;
+let _renderAvailable = false;
 
-const startSgaButton = document.getElementById('start-sga');
-const startOpgaButton = document.getElementById('start-opga');
+// Elemen DOM & display — dideklarasikan di scope modul agar hidup di seluruh file.
+// Di headless (tanpa index.html lengkap) elemen bisa null; itu ditoleransi.
+const startSgaButton          = document.getElementById('start-sga');
+const startOpgaButton         = document.getElementById('start-opga');
 const startOpgaNoShrinkButton = document.getElementById('start-opga-no-shrink');
-const seedInput = document.getElementById('seed-input');
-const levelCountInput = document.getElementById('level-count-input');
-const fitnessDisplay = document.getElementById('fitness-display');
+const seedInput               = document.getElementById('seed-input');
+const levelCountInput         = document.getElementById('level-count-input');
+const fitnessDisplay          = document.getElementById('fitness-display');
 
-let gridGroup = new THREE.Group();
-scene.add(gridGroup);
+try {
+    scene    = new THREE.Scene();
+    camera   = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    renderer = new THREE.WebGLRenderer();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+    camera.position.z = 50;
+
+    gridGroup = new THREE.Group();   // assignment ke variabel modul (tanpa let)
+    scene.add(gridGroup);
+    _renderAvailable = true;
+} catch (e) {
+    console.warn('[Render] WebGL tidak tersedia, rendering dinonaktifkan:', e.message);
+}
+
 
 // =============================================================================
 // CHANNEL C — global allocation counter
@@ -72,14 +98,16 @@ scene.add(gridGroup);
 let _allocationCounter = 0;   // total Matrix objects constructed this seed
 let _cellCounter       = 0;   // total cells written (allocations x width x height)
 
-const _OriginalMatrixInit = Matrix.prototype.init;
-Matrix.prototype.init = function (...args) {
-    _allocationCounter++;
-    // width and height are set by the constructor before init() is called
-    _cellCounter += (this.width || 10) * (this.height || 10);
-    return _OriginalMatrixInit.apply(this, args);
-};
-
+// Patch idempoten: jangan bungkus dua kali (mis. akibat Vite HMR / evaluasi ganda).
+if (!Matrix.prototype.init.__patched) {
+    const _OriginalMatrixInit = Matrix.prototype.init;
+    Matrix.prototype.init = function (...args) {
+        _allocationCounter++;
+        _cellCounter += (this.width || 10) * (this.height || 10);
+        return _OriginalMatrixInit.apply(this, args);
+    };
+    Matrix.prototype.init.__patched = true;   // penanda agar tidak dipatch ulang
+}
 function resetAllocationCounters() {
     _allocationCounter = 0;
     _cellCounter       = 0;
@@ -136,7 +164,8 @@ function attachPauseObservers() {
 /** Return pause entries whose startTime falls within [startMs, endMs]. */
 function collectPausesInRange(startMs, endMs) {
     return _pauseEntries.filter(
-        e => e.startTime >= startMs && (e.startTime + e.duration) <= endMs
+        e => e.type === 'longtask' &&
+             e.startTime >= startMs && (e.startTime + e.duration) <= endMs
     );
 }
 
@@ -266,6 +295,15 @@ function percentile(sorted, p) {
     return sorted[Math.max(0, Math.min(sorted.length - 1, idx))];
 }
 
+function tCritical(df) {
+    const T = {1:12.706,2:4.303,3:3.182,4:2.776,5:2.571,10:2.228,
+               15:2.131,20:2.086,25:2.060,29:2.045,30:2.042};
+    if (T[df]) return T[df];
+    if (df > 30) return 1.96;              // aproksimasi normal
+    const keys = Object.keys(T).map(Number).sort((a,b)=>a-b);
+    return T[keys.find(k => k >= df)] ?? 2.045;
+}
+
 /**
  * 95% CI half-width using Student-t.
  * Georges et al. (OOPSLA 2007) recommend this for small-sample benchmarks.
@@ -277,8 +315,7 @@ function ci95(values) {
     const mean     = values.reduce((a, b) => a + b, 0) / n;
     const variance = values.reduce((s, v) => s + (v - mean) ** 2, 0) / (n - 1);
     const se       = Math.sqrt(variance / n);
-    const tTable   = [0, 12.706, 4.303, 3.182, 2.776];
-    const t        = tTable[Math.min(n - 1, tTable.length - 1)] ?? 2.0;
+    const t        = tCritical(n - 1);
     return t * se;
 }
 
@@ -320,10 +357,10 @@ function aggregateSeedReports(reports) {
 //   (b) Frame-timing disruption by stop-the-world GC is captured in Channel D.
 //   (c) PerformanceObserver callbacks fire between ticks (async-safe).
 // =============================================================================
-function _runSeedWithGrid(AlgoClass, seed) {
+function _runSeedWithGrid(AlgoClass, seed, pop = 50, width = 30, height = 30) {
     return new Promise(resolve => {
         setSeed(seed);
-        const algo = new AlgoClass(50, 10, 10);   // populationSize, width, height
+        const algo = new AlgoClass(pop, width, height);   // parametrik
         algo.initializePopulation();
 
         const GENERATIONS  = 2000;
@@ -332,90 +369,113 @@ function _runSeedWithGrid(AlgoClass, seed) {
         const frameTracker = makeFrameTracker();
 
         resetAllocationCounters();
+        if (typeof window !== 'undefined') window.__RUN_DONE__ = false;
 
         let gen = 0;
 
-        function step(now) {
-            frameTracker.tick(now);
+        // ── penyelesaian seed: dipakai kedua jalur (rAF & tight-loop) ────────
+        function finishSeed() {
+            const seedEndMs = performance.now();
+            retainedSetSnapshot().then(retained => {
+                const pauses         = collectPausesInRange(seedStartMs, seedEndMs);
+                const pauseDurations = pauses.map(e => e.duration).sort((a, b) => a - b);
+                const totalPauseMs   = pauseDurations.reduce((s, d) => s + d, 0);
 
-            if (gen < GENERATIONS) {
-                algo.evolve();
+                const usedValues = heapSamples.map(s => s.used);
+                const peakUsed   = usedValues.length ? Math.max(...usedValues) : 0;
 
-                // Channel A: one sample per generation
-                const snap = sampleHeap();
-                if (snap) heapSamples.push(snap);
+                const allocCount    = _allocationCounter;
+                const cellCount     = _cellCounter;
+                const allocBytesEst = allocCount * 56 + cellCount * 8;
 
-                gen++;
-                requestAnimationFrame(step);
-            } else {
-                // ── seed complete ────────────────────────────────────────────
-                const seedEndMs = performance.now();
+                const frameReport = frameTracker.report();
+                const best        = algo.getBestIndividual();
 
-                retainedSetSnapshot().then(retained => {
-                    // Channel B
-                    const pauses         = collectPausesInRange(seedStartMs, seedEndMs);
-                    const pauseDurations = pauses.map(e => e.duration).sort((a, b) => a - b);
-                    const totalPauseMs   = pauseDurations.reduce((s, d) => s + d, 0);
+                const record = {
+                    seed,
+                    fitness:            best?.fitness ?? 0,
+                    _bestGrid:          best?.individual ?? null,
+                    runtimeMs:          seedEndMs - seedStartMs,
+                    peakUsedMB:         peakUsed / (1024 * 1024),
+                    finalRetainedMB:    (retained.retainedUsedBytes ?? 0) / (1024 * 1024),
+                    allocRateMBs:       estimateAllocationRateMBs(heapSamples),
+                    heapGrowthSlopeKBs: heapGrowthSlope(heapSamples) * 1000 / 1024,
+                    heapSamples,
+                    pauseDurations,
+                    longTaskCount:      pauses.length,
+                    pauseP50ms:         percentile(pauseDurations, 50),
+                    pauseP95ms:         percentile(pauseDurations, 95),
+                    pauseP99ms:         percentile(pauseDurations, 99),
+                    pauseMaxMs:         pauseDurations[pauseDurations.length - 1] ?? 0,
+                    totalPauseMs,
+                    allocCount,
+                    cellCount,
+                    allocBytesEstMB:    allocBytesEst / (1024 * 1024),
+                    droppedFrames:      frameReport.droppedFrames,
+                    maxFrameMs:         frameReport.maxFrameMs,
+                    meanFrameMs:        frameReport.meanFrameMs,
+                    ...retained,
+                };
 
-                    // Channel A derived
-                    const usedValues = heapSamples.map(s => s.used);
-                    const peakUsed   = usedValues.length ? Math.max(...usedValues) : 0;
-
-                    // Channel C snapshot
-                    const allocCount    = _allocationCounter;
-                    const cellCount     = _cellCounter;
-                    // Estimated bytes: ~56 B object header + 8 B per cell
-                    const allocBytesEst = allocCount * 56 + cellCount * 8;
-
-                    const frameReport = frameTracker.report();
-                    const best        = algo.getBestIndividual();
-
-                    resolve({
+                if (typeof window !== 'undefined') {
+                    window.__LAST_METRICS__ = {
                         seed,
-                        fitness:            best?.fitness ?? 0,
-                        _bestGrid:          best?.individual ?? null,
-                        runtimeMs:          seedEndMs - seedStartMs,
+                        peakUsedMB:      record.peakUsedMB,
+                        finalRetainedMB: record.finalRetainedMB,
+                        totalPauseMs:    record.totalPauseMs,
+                        longTaskCount:   record.longTaskCount,
+                        runtimeMs:       record.runtimeMs,
+                        genPerSec:       (2000 / (record.runtimeMs / 1000)),          // throughput
+                        gcTimeFraction:  record.totalPauseMs / record.runtimeMs,      // fraksi waktu-di-GC
+                        completedGens:   2000,
+                    };
+                    window.__RUN_DONE__ = true;
+                }
 
-                        // A
-                        peakUsedMB:         peakUsed / (1024 * 1024),
-                        finalRetainedMB:    (retained.retainedUsedBytes ?? 0) / (1024 * 1024),
-                        allocRateMBs:       estimateAllocationRateMBs(heapSamples),
-                        heapGrowthSlopeKBs: heapGrowthSlope(heapSamples) * 1000 / 1024,
-                        heapSamples,
-
-                        // B
-                        pauseDurations,
-                        longTaskCount:      pauses.length,
-                        pauseP50ms:         percentile(pauseDurations, 50),
-                        pauseP95ms:         percentile(pauseDurations, 95),
-                        pauseP99ms:         percentile(pauseDurations, 99),
-                        pauseMaxMs:         pauseDurations[pauseDurations.length - 1] ?? 0,
-                        totalPauseMs,
-
-                        // C
-                        allocCount,
-                        cellCount,
-                        allocBytesEstMB:    allocBytesEst / (1024 * 1024),
-
-                        // D
-                        droppedFrames:      frameReport.droppedFrames,
-                        maxFrameMs:         frameReport.maxFrameMs,
-                        meanFrameMs:        frameReport.meanFrameMs,
-
-                        // E
-                        ...retained,
-                    });
-                });
-            }
+                resolve(record);
+            });
         }
 
+        // ── Jalur A: tight-loop (mode crash) ─────────────────────────────────
+        if (CRASH_MODE && CRASH_TIGHTLOOP) {
+            // Batch beberapa generasi lalu yield sebentar, agar observer &
+            // heap sampler tetap bekerja tanpa memberi V8 banyak idle-GC.
+            const BATCH = 50;
+            function chunk() {
+                const end = Math.min(gen + BATCH, GENERATIONS);
+                for (; gen < end; gen++) {
+                    algo.evolve();
+                    const snap = sampleHeap();
+                    if (snap) heapSamples.push(snap);
+                    if ((gen + 1) % 50 === 0) {
+                        console.log('GEN:' + (gen+1));
+                    }
+                }
+                if (gen < GENERATIONS) setTimeout(chunk, 0);   // yield minimal
+                else finishSeed();
+            }
+            chunk();
+            return;
+        }
+
+        // ── Jalur B: satu generasi per rAF (eksperimen normal) ───────────────
+        function step(now) {
+            frameTracker.tick(now);
+            if (gen < GENERATIONS) {
+                algo.evolve();
+                const snap = sampleHeap();
+                if (snap) heapSamples.push(snap);
+                gen++;
+                if (gen % 50 === 0) console.log(`GEN:${gen}`);
+                requestAnimationFrame(step);
+            } else {
+                finishSeed();
+            }
+        }
         requestAnimationFrame(step);
     });
 }
 
-// =============================================================================
-// TOP-LEVEL RUNNER  —  warm-up + 5 measured seeds, back-to-back, one tab
-// =============================================================================
 let LEVEL_COUNT  = 30;
 const WARMUP_SEEDS = 1;   // discarded — lets JIT and inline-caches stabilise
 
@@ -466,7 +526,7 @@ async function _runAndRender(AlgoClass, algoName, baseSeed) {
     const agg = aggregateSeedReports(seedReports);
     _logAggregateReport(algoName, agg);
     _updateDisplay(algoName, seedReports, agg);
-    renderMultipleGrids(bestGrids);
+    if (_renderAvailable && !CRASH_MODE) renderMultipleGrids(bestGrids);
 }
 
 // =============================================================================
@@ -507,6 +567,7 @@ function _logAggregateReport(name, agg) {
 }
 
 function _updateDisplay(algoName, reports, agg) {
+    if (!fitnessDisplay) return;   // headless mode tolerates missing UI
     const avgFitness = (reports.reduce((s, r) => s + r.fitness, 0) / reports.length).toFixed(4);
     const p = (k, dec = 2) => agg[k]?.mean.toFixed(dec) ?? 'N/A';
 
@@ -576,10 +637,9 @@ function _inputsValid() {
 }
 
 function _refreshButtonState() {
-    // Never re-enable buttons mid-run.
     const enabled = !_running && _inputsValid();
-    startSgaButton.disabled = !enabled;
-    startOpgaButton.disabled = !enabled;
+    if (startSgaButton)          startSgaButton.disabled = !enabled;
+    if (startOpgaButton)         startOpgaButton.disabled = !enabled;
     if (startOpgaNoShrinkButton) startOpgaNoShrinkButton.disabled = !enabled;
 }
 
@@ -587,14 +647,14 @@ seedInput.addEventListener('input', _refreshButtonState);
 levelCountInput.addEventListener('input', _refreshButtonState);
 _refreshButtonState();   // set initial (disabled) state
 
-startSgaButton.addEventListener('click', () => {
+if (startSgaButton) startSgaButton.addEventListener('click', () => {
     if (!_inputsValid()) return;
     LEVEL_COUNT = parseInt(levelCountInput.value, 10);
     const seed = parseInt(seedInput.value, 10) || 0;
     runSGA(seed);
 });
 
-startOpgaButton.addEventListener('click', () => {
+if (startOpgaButton) startOpgaButton.addEventListener('click', () => {
     if (!_inputsValid()) return;
     LEVEL_COUNT = parseInt(levelCountInput.value, 10);
     const seed = parseInt(seedInput.value, 10) || 0;
@@ -629,6 +689,7 @@ function getColorForTile(tileType) {
 let _lastRenderedGrids = [];
 
 function renderMultipleGrids(individuals) {
+    if (!_renderAvailable) return;
     _lastRenderedGrids = individuals;
 
     while (gridGroup.children.length > 0) {
@@ -704,17 +765,35 @@ function renderMultipleGrids(individuals) {
 // STARTUP
 // =============================================================================
 attachPauseObservers();   // Channel B — must fire before any GA runs
+// Dipanggil harness via page.evaluate('window.__runOneSeed("SGA", 1005)')
+if (typeof window !== 'undefined') {
+    const _ALGOS = { SGA, OPGA, 'OPGA_nosh': OPGA_NoShrink };
+    window.__runOneSeed = async function (algoName, seed) {
+        const Algo = _ALGOS[algoName];
+        if (!Algo) throw new Error('algo tak dikenal: ' + algoName);
+        window.__RUN_DONE__   = false;
+        window.__LAST_METRICS__ = null;
+        const rec = await _runSeedWithGrid(Algo, seed, CRASH_POP, CRASH_W, CRASH_H);
+        return { seed: rec.seed, peakUsedMB: rec.peakUsedMB, runtimeMs: rec.runtimeMs };
+    };
+}
 
 // Keep the camera/renderer in sync with the viewport, and re-fit the levels.
 window.addEventListener('resize', () => {
+    if (!_renderAvailable) return;
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
     if (_lastRenderedGrids.length > 0) renderMultipleGrids(_lastRenderedGrids);
 });
 
+let _renderLoopOn = !CRASH_MODE && _renderAvailable;   // jangan pernah nyala di crash mode
 function animate() {
+    if (!_renderLoopOn) return;
     requestAnimationFrame(animate);
-    renderer.render(scene, camera);
+    if (_renderAvailable) renderer.render(scene, camera);
 }
-animate();
+
+if (_renderLoopOn) animate();
+// saat CRASH_MODE, matikan:
+if (CRASH_MODE) _renderLoopOn = false;

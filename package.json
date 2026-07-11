@@ -1,8 +1,28 @@
 {
   "dependencies": {
+    "puppeteer": "^25.3.0",
     "three": "^0.183.2"
   },
   "devDependencies": {
     "vite": "^7.3.1"
-  }
+  },
+  "name": "pcgga",
+  "version": "1.0.0",
+  "description": "",
+  "main": "main.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hanswryy/pcg-ga.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/hanswryy/pcg-ga/issues"
+  },
+  "homepage": "https://github.com/hanswryy/pcg-ga#readme"
 }
